@@ -9,8 +9,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from graph_mail import GraphClient, HEADERS, iso, map_message, read_config
 from model import MailAnalyzer, read_env
-from storage import ExcelRecordStore, MAIL_TABLE, PROGRESS_TABLE, SHANGHAI, TERMINAL_MAIL_STATUSES, load_mail_input
+from storage import ExcelRecordStore, MAIL_TABLE, PROGRESS_TABLE, SHANGHAI, TERMINAL_MAIL_STATUSES, canonical_header, load_mail_input
 from workflow import mail_time, process_pending
 
 ROOT = Path(__file__).resolve().parent
@@ -30,11 +31,6 @@ def runtime_paths(node_arg: str | None, modules_arg: str | None) -> tuple[str, s
 
 
 def fetch_mail(env_path: Path) -> tuple[list[dict], dict]:
-    # Reuse the source project's actual Graph client, HTML cleaner and field mapper.
-    sys.path.insert(0, str(PROJECT / "mail_export_source"))
-    from export_mail_last24h import GraphClient, read_config, map_message, iso
-    from storage import canonical_header
-    from export_mail_last24h import HEADERS
     end = datetime.now(timezone.utc).replace(microsecond=0)
     start = end - timedelta(hours=24)
     messages, pages = GraphClient(read_config(env_path)).fetch(start, end)

@@ -6,8 +6,8 @@ from pathlib import Path
 
 from . import PROJECT
 from .agent import BitableAgent, DeepSeekClient
+from .config import read_env
 from .tools import BitableTools
-from model import read_env
 
 
 def main():

@@ -1,0 +1,2 @@
+requests>=2.25
+pyobjc-framework-Security; sys_platform == "darwin"

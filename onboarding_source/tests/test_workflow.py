@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from http.client import RemoteDisconnected
 from datetime import datetime, timedelta
@@ -45,6 +45,74 @@ class MemoryStore:
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_docusign_shortcut_fills_mail_status_without_reading_progress(self):
+        store = MemoryStore()
+        store.create_record(MAIL_TABLE, {
+            "from.emailAddress.address": " DSE_NA4@DocuSign.net ",
+            "receivedDateTime": "2026-11-03T00:00:00Z",
+            "subject": "<HTS - GOOD TO TRADE> North Star Limited",
+        })
+        analyzer = Mock()
+        with patch.object(store, "list_records", wraps=store.list_records) as read:
+            report = process_pending(store, analyzer)
+            read.assert_called_once_with(MAIL_TABLE)
+
+        analyzer.analyze.assert_not_called()
+        self.assertEqual(report["non_onboarding"], 1)
+        self.assertEqual(store.list_records(PROGRESS_TABLE), [])
+        fields = store.list_records(MAIL_TABLE)[0]["fields"]
+        self.assertEqual((fields["AI处理"], fields["是否为开户邮件"], fields["处理说明"]),
+                         ("AI已处理", "否", "非开户邮件"))
+
+    def test_good_to_trade_updates_existing_progress_without_ai(self):
+        for headers in ({"subject": "RE: <hts - good to trade> North Star Limited"},
+                        {"subject": "<HTS - GOOD TO TRADE>", "ccRecipients.addresses": "alice@northstar.example"}):
+            with self.subTest(headers=headers):
+                store = MemoryStore()
+                original = store.create_record(PROGRESS_TABLE, {
+                    "公司名称": "North Star Limited", "邮件": "alice@northstar.example",
+                    "状态": "KYC 审核中", "经办人": "Jx.Yao", "简要描述": "客户资料已收齐。",
+                })
+                store.create_record(MAIL_TABLE, {
+                    "receivedDateTime": "2026-11-03T00:00:00Z",
+                    "internetMessageId": "<completion@example.invalid>", **headers,
+                })
+                analyzer = Mock()
+
+                report = process_pending(store, analyzer)
+                self.assertEqual((report["updated"], report["created"]), (1, 0))
+                self.assertEqual(process_pending(store, analyzer)["processed"], 0)
+                analyzer.analyze.assert_not_called()
+                progress, = store.list_records(PROGRESS_TABLE)
+                expected = {**original["fields"], "状态": "开户完成",
+                            "最新收件时间": progress["fields"]["最新收件时间"],
+                            "internetMessageId": "<completion@example.invalid>"}
+                self.assertEqual(progress, {"record_id": original["record_id"], "fields": expected})
+                fields = store.list_records(MAIL_TABLE)[0]["fields"]
+                self.assertEqual((fields["AI处理"], fields["是否为开户邮件"], fields["处理说明"]),
+                                 ("AI已处理", "是", "开户邮件"))
+
+    def test_good_to_trade_with_no_unique_customer_goes_to_manual_review(self):
+        store = MemoryStore()
+        store.create_record(PROGRESS_TABLE, {"公司名称": "North Star Limited"})
+        store.create_record(PROGRESS_TABLE, {"邮件": "alice@northstar.example"})
+        original = store.list_records(PROGRESS_TABLE)
+        for hour, subject in enumerate(("North Star Limitedness", "North Star Limited")):
+            store.create_record(MAIL_TABLE, {
+                "receivedDateTime": f"2026-11-03T0{hour}:00:00Z",
+                "internetMessageId": f"<{hour}@example.invalid>",
+                "subject": f"<HTS - GOOD TO TRADE> {subject}",
+                "toRecipients.addresses": "alice@northstar.example" if hour else "",
+            })
+        analyzer = Mock()
+
+        self.assertEqual(process_pending(store, analyzer)["manual_review"], 2)
+        analyzer.analyze.assert_not_called()
+        self.assertEqual(store.list_records(PROGRESS_TABLE), original)
+        for mail, reason in zip(store.list_records(MAIL_TABLE), ("未匹配", "命中多笔")):
+            self.assertEqual((mail["fields"]["AI处理"], mail["fields"]["是否为开户邮件"]), ("人工核查", "是"))
+            self.assertIn(reason, mail["fields"]["处理说明"])
+
     def test_each_identity_field_matches_independently(self):
         records = [{"record_id": "a", "fields": {"公司名称": "Ｎorth Star Limited", "客户名称": "Alice Chen", "邮件": "ALICE@northstar.example"}}]
         for field, value in (("公司名称", "North Star Limited"), ("客户名称", " alice chen "), ("邮件", "alice@northstar.example")):
@@ -352,8 +420,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(read_env(path), {"LLM_API_KEY": "literal$(`value)#with-hash", "LLM_MODEL": "test"})
 
     def test_graph_sort_across_multiple_pages(self):
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mail_export_source"))
-        from export_mail_last24h import GraphClient, parse_time
+        from graph_mail import GraphClient, parse_time
         from urllib.parse import parse_qs, urlsplit
         client = GraphClient({"MICROSOFT_GRAPH_USER_ID": "test@example.com"})
         pages = [{"value": [{"receivedDateTime": "2026-11-03T02:00:00Z"}], "@odata.nextLink": "https://graph.microsoft.com/next"},

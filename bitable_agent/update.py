@@ -5,9 +5,10 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from model import validate_result
-from storage import LATEST_RECEIVED_TIME, PROGRESS_TABLE, SHANGHAI
-from workflow import IDENTITY_FIELDS, ManualReviewRequired, find_customer, progress_patch
+from .customer_progress import (
+    IDENTITY_FIELDS, LATEST_RECEIVED_TIME, PROGRESS_TABLE, SHANGHAI,
+    ManualReviewRequired, find_customer, progress_patch, validate_result,
+)
 
 UPDATE_FIELDS = (*IDENTITY_FIELDS, "球在谁方", "状态", "卡点", "简要描述")
 MULTI_RECORD_FLAG = "命中多笔交易记录"

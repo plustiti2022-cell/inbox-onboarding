@@ -115,7 +115,7 @@ class LarkRecordStore:
         return len(pending), iter(pending)
 
     def customer_identities(self):
-        from workflow import IDENTITY_FIELDS
+        from customer_progress import IDENTITY_FIELDS
         records = self.tables[PROGRESS_TABLE]
         if isinstance(records, DiskRecords):
             return records.identities(IDENTITY_FIELDS)
