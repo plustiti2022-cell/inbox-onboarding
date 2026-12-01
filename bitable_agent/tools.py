@@ -9,8 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from lark_support import LarkAPI, LarkAuth, LarkError, LarkHTTP, KeychainJSON, SecureJSON
-from storage import MAIL_TABLE, PROGRESS_TABLE
+from .customer_progress import MAIL_TABLE, PROGRESS_TABLE
+from .lark_client import KeychainJSON, LarkAPI, LarkAuth, LarkError, LarkHTTP, SecureJSON
 
 
 def function(name, description, properties, required=()):

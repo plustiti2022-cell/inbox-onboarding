@@ -8,13 +8,11 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from graph_mail import GraphClient, HEADERS, iso, map_message, parse_time, read_config
 from lark_store import LarkRecordStore
 from lark_support import PROJECT, atomic_write
 from model import read_env
 from storage import MAIL_TABLE, canonical_header
-
-sys.path.insert(0, str(PROJECT / "mail_export_source"))
-from export_mail_last24h import GraphClient, HEADERS, iso, map_message, parse_time, read_config
 
 
 def checkpoint_path(config, env):

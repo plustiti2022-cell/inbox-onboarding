@@ -2,17 +2,19 @@
 import argparse
 import hashlib
 import json
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent / "onboarding_source"))
-from lark_support import LarkAPI, LarkHTTP, PROJECT
-from model import read_env
+if __package__:
+    from .config import read_env
+    from .lark_client import LarkAPI, LarkHTTP, PROJECT
+else:
+    from config import read_env
+    from lark_client import LarkAPI, LarkHTTP, PROJECT
 
+ROOT = Path(__file__).resolve().parent
 HK = ZoneInfo("Asia/Hong_Kong")
 BALLS = ("球在我方", "球在客户", "球在合规", "球权待确认")
 LABELS = ("球在我方", "球在客户", "球在合规", "球权待确认")

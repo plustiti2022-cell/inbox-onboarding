@@ -22,11 +22,11 @@ import certifi
 
 from . import PROJECT
 from .agent import DeepSeekClient
+from .config import read_env
+from .customer_progress import SHANGHAI
+from .lark_client import LarkError, LarkHTTP, LarkRunLock
 from .tools import BitableTools
 from .update import ManualUpdater
-from lark_support import LarkError, LarkHTTP, LarkRunLock
-from model import read_env
-from storage import SHANGHAI
 
 
 def emit(event, **fields):

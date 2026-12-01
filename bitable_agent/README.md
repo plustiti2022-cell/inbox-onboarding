@@ -37,7 +37,7 @@
 
 離線驗證：`.venv/bin/python -m unittest bitable_agent.test_agent bitable_agent.test_bot -v`。
 
-這個獨立目錄提供一個命令列 agent：讀取專案根目錄 `.env`，讓 DeepSeek 自行選擇工具，透過現有的 Lark OAuth / HTTPS 客戶端操作多維表格。原有郵件流程不需修改。
+命令列 agent 的程式、提示詞與依賴清單都在 `bitable_agent/`。它讀取專案根目錄的 `.env`，讓 DeepSeek 選擇工具，並透過目錄內的 Lark OAuth / HTTPS 客戶端操作多維表格。
 
 ## 執行
 

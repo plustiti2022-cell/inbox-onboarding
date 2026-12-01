@@ -10,7 +10,7 @@
 
 ## 對話工作流
 
-對話工作流部署在 `~/Library/Application Support/inbox-onboarding/conversation_workflow/`，與 `mail_export_source/` 和 `onboarding_source/` 平級。資料夾內有 `bitable_agent/` 的程式與提示詞、`onboarding_source/` 的共用模組副本、專用 `.venv/`、`outputs/bitable_agent/bot.log` 及 `.runtime/bitable_bot/` 的消息去重資料庫。
+對話工作流部署在 `~/Library/Application Support/inbox-onboarding/conversation_workflow/`。資料夾內有 `bitable_agent/` 的程式與提示詞、專用 `.venv/`、`outputs/bitable_agent/bot.log` 及 `.runtime/bitable_bot/` 的消息去重資料庫。
 
 它是常駐 WebSocket 程序，使用部署根目錄的 `.env` 和現有 Lark 使用者授權。要手動啟動，先停止目前的對話程序，再執行：
 
@@ -19,7 +19,7 @@ cd "$HOME/Library/Application Support/inbox-onboarding/conversation_workflow"
 .venv/bin/python -B -m bitable_agent.bot --env ../.env --auth-project ..
 ```
 
-更新部署時，從專案同步 `bitable_agent/` 及 `onboarding_source/` 中的 `lark_support.py`、`model.py`、`storage.py`、`workflow.py` 和 `requirements.txt` 到上述資料夾。需要更新依賴時，在對話資料夾執行 `.venv/bin/python -m pip install -r bitable_agent/requirements.txt`，再重啟程序。
+更新部署時，從專案同步整個 `bitable_agent/` 到上述資料夾。需要更新依賴時，在對話資料夾執行 `.venv/bin/python -m pip install -r bitable_agent/requirements.txt`，再重啟程序。
 
 ## 安裝
 
@@ -30,7 +30,7 @@ deploy_dir="$HOME/Library/Application Support/inbox-onboarding"
 umask 077
 install -d -m 700 "$deploy_dir"
 rsync -r --exclude '__pycache__' --exclude '.DS_Store' --exclude '_outputs' \
-  onboarding_source mail_export_source "$deploy_dir/"
+  onboarding_source "$deploy_dir/"
 if [ ! -e "$deploy_dir/.env" ]; then
   install -m 600 .env "$deploy_dir/.env"
 fi
