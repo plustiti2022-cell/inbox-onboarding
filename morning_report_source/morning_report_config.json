@@ -3,5 +3,13 @@
     "fery.li@hashkey.com",
     "james.yang@hashkey.com",
     "bruce.li@hashkey.com"
-  ]
+  ],
+  "personal_recipients": {
+    "prance.wang@hashkey.com": "Prance.Wang",
+    "zishan.feng@hashkey.com": "Zishan.Feng",
+    "jx.yao@hashkey.com": "Jx.Yao",
+    "ingrid.lin@hashkey.com": "Ingrid.Lin",
+    "kathy.sun@hashkey.com": "Kathy.Sun",
+    "meilin.wu@hashkey.com": "Meilin.Wu"
+  }
 }

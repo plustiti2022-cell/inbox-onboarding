@@ -45,16 +45,13 @@ def find_customer(records: list[dict], result: dict) -> dict | None:
     return unique_customer(matches)
 
 
-def progress_patch(result: dict, current: dict | None = None, *, fields, clearable=()) -> dict:
+def progress_patch(result: dict, current: dict | None = None, *, fields) -> dict:
     patch = {}
     for field in fields:
         value = result[field]
-        if value is None:
+        if not value:
             continue
-        if field in IDENTITY_FIELDS:
-            if not value or (current is not None and normalized(value) == normalized(current.get(field))):
-                continue
-        elif not value and field not in clearable:
+        if field in IDENTITY_FIELDS and current is not None and normalized(value) == normalized(current.get(field)):
             continue
         patch[field] = value
     return patch

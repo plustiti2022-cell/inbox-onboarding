@@ -146,6 +146,13 @@ class BotClient:
         name = user.get("name")
         return name.strip() if isinstance(name, str) else ""
 
+    def add_reaction(self, message_id, emoji_type):
+        path = f"/open-apis/im/v1/messages/{quote(message_id, safe='')}/reactions"
+        result = self.request("POST", path, body={"reaction_type": {"emoji_type": emoji_type}})
+        data = result.get("data")
+        if not isinstance(data, dict) or not data.get("reaction_id"):
+            raise LarkError("Lark did not confirm the reaction ID")
+
     def reply(self, message_id, text):
         result = self.request("POST", f"/open-apis/im/v1/messages/{quote(message_id, safe='')}/reply", body={
             "msg_type": "text", "content": json.dumps({"text": text[:20000]}, ensure_ascii=False),
@@ -215,6 +222,10 @@ class ChatHandler:
     def process(self, message_id, text, sender_id):
         emit("processing_started", message_id=message_id)
         try:
+            try:
+                self.bot.add_reaction(message_id, "THUMBSUP")
+            except LarkError as error:
+                emit("reaction_failed", message_id=message_id, lark_code=error.code)
             try:
                 editor_name = self.bot.sender_name(sender_id)
             except LarkError as error:

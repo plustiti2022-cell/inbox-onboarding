@@ -77,8 +77,10 @@ def process_pending(store: RecordStore, analyzer, limit: int | None = None, on_e
                 if on_event:
                     on_event({**event, "state": "analyzing"})
                 progress = load_customers()
-                # Pass identities only; no prior progress, blocker, handler or mail history.
-                known = [{field: r["fields"].get(field, "") for field in IDENTITY_FIELDS} for r in progress]
+                known = [
+                    {field: row["fields"].get(field, "") for field in IDENTITY_FIELDS}
+                    for row in progress if row["fields"].get("状态") not in ("开户完成", "已关闭")
+                ]
                 result = validate_result(analyzer.analyze(mail, known))
                 target, review_reason = None, ""
                 if result["is_onboarding"]:

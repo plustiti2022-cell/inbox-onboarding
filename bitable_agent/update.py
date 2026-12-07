@@ -10,7 +10,8 @@ from .customer_progress import (
     ManualReviewRequired, find_customer, progress_patch, validate_result,
 )
 
-UPDATE_FIELDS = (*IDENTITY_FIELDS, "球在谁方", "状态", "卡点", "简要描述")
+PROGRESS_FIELDS = ("状态", "简要描述", "球在谁方")
+UPDATE_FIELDS = (*IDENTITY_FIELDS, *PROGRESS_FIELDS)
 MULTI_RECORD_FLAG = "命中多笔交易记录"
 UNCONFIRMED_UPDATE = "更新未獲確認：請先核對表格結果，再決定是否重試。"
 SPLIT_PROMPT = """按原文顺序将开户进度更新拆分成独立指令，每项只涉及一笔记录。
@@ -32,10 +33,13 @@ class ManualUpdater:
         return self._run_instruction(instruction, editor_name, trace, allow_split=True)
 
     def _run_instruction(self, instruction, editor_name, trace, *, allow_split):
-        # Keep IDs locally; the model receives only the three customer identities.
-        query = {"page_size": 50, "field_names": json.dumps(list(IDENTITY_FIELDS), ensure_ascii=False)}
-        records = [self.tools.record(raw) for page in self.tools.api.iter_pages(
-            self.tools.path(PROGRESS_TABLE) + "/records", query=query) for raw in page]
+        query = {"page_size": 50, "field_names": json.dumps([*IDENTITY_FIELDS, "状态"], ensure_ascii=False)}
+        records = []
+        for page in self.tools.api.iter_pages(self.tools.path(PROGRESS_TABLE) + "/records", query=query):
+            for raw in page:
+                row = self.tools.record(raw)
+                if row["fields"].get("状态") not in ("开户完成", "已关闭"):
+                    records.append(row)
         known = [{field: row["fields"].get(field, "") for field in IDENTITY_FIELDS} for row in records]
         message = self.client.complete([
             {"role": "system", "content": self.prompt},
@@ -65,9 +69,12 @@ class ManualUpdater:
         if target is None:
             return "未更新：找不到對應的開戶進度記錄，請核對客戶身份。"
         trace("record_matched", record_id=target["record_id"])
-        fields = progress_patch(result, target["fields"], fields=UPDATE_FIELDS, clearable=("卡点",))
+        fields = progress_patch(result, target["fields"], fields=UPDATE_FIELDS)
         if not fields:
             return "未更新：沒有新的修改內容，原資料已保留。"
+        missing_progress = [field for field in PROGRESS_FIELDS if field not in fields]
+        if 0 < len(missing_progress) < len(PROGRESS_FIELDS):
+            return f"未更新：請補充本次開戶進度，以確認{'、'.join(missing_progress)}。"
         updates = dict(fields)
         fields[LATEST_RECEIVED_TIME] = datetime.now(SHANGHAI).isoformat(timespec="seconds")
         fields["internetMessageId"] = f"人工修改（{editor_name}）" if editor_name else "人工修改"
@@ -83,7 +90,7 @@ class ManualUpdater:
         trace("update_confirmed", record_id=target["record_id"])
         label = (updates.get("公司名称") or target["fields"].get("公司名称")
                  or updates.get("客户名称") or target["fields"].get("客户名称") or target["record_id"])
-        changes = "；".join(f"{key} → {value if value else '已清空'}" for key, value in updates.items())
+        changes = "；".join(f"{key} → {value}" for key, value in updates.items())
         return f"已更新 {label}：{changes}\n記錄：{target['record_id']}"
 
     def _run_batch(self, instruction, editor_name, trace):

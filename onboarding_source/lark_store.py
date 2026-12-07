@@ -116,11 +116,12 @@ class LarkRecordStore:
 
     def customer_identities(self):
         from customer_progress import IDENTITY_FIELDS
+        fields = (*IDENTITY_FIELDS, "状态")
         records = self.tables[PROGRESS_TABLE]
         if isinstance(records, DiskRecords):
-            return records.identities(IDENTITY_FIELDS)
+            return records.identities(fields)
         return [{"record_id": r["record_id"],
-                 "fields": {field: r["fields"].get(field, "") for field in IDENTITY_FIELDS}}
+                 "fields": {field: r["fields"].get(field, "") for field in fields}}
                 for r in records]
 
     def record_counts(self):

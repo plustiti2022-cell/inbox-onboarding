@@ -122,34 +122,52 @@ def completed_card(rows, now):
     return card(f"本月开户完成｜{len(completed)} 笔", "green", elements)
 
 
+def active_progress(rows):
+    return [row for row in rows if row.get("状态") not in ("已关闭", "开户完成")]
+
+
+def handler_card(handler, rows, now):
+    elements = [div(count_line(rows, personal=True))]
+    for key, label in zip(BALLS, LABELS):
+        items = sorted((row for row in rows if ball(row) == key),
+                       key=lambda row: row["最新收件时间"] or 0, reverse=True)
+        if items:
+            elements.extend([{"tag": "hr"}, div(f"**{label}（{len(items)}）**")])
+            elements.extend(div(entry(row, index, now)) for index, row in enumerate(items, 1))
+    color = COLORS[int.from_bytes(hashlib.sha256(handler.encode()).digest()[:2], "big") % len(COLORS)]
+    return card(f"{handler}｜{len(rows)} 笔进度记录", color, elements)
+
+
 def build_cards(rows, now, table_url):
-    active_rows = [row for row in rows if row.get("状态") not in ("已关闭", "开户完成")]
+    active_rows = active_progress(rows)
     overview = [div(f"表格读取时间：{now:%Y-%m-%d %H:%M:%S}（香港时间）"),
                 div(f"**共 {len(active_rows)} 笔进度记录**\n{count_line(active_rows)}"),
                 {"tag": "action", "actions": [{"tag": "button", "type": "default",
                  "text": {"tag": "plain_text", "content": "查看开户进度表"}, "url": table_url}]}]
     cards = [card(f"开户跟进晨报｜{now:%Y-%m-%d}", "blue", overview)]
-    for handler, group in handler_groups(active_rows):
-        elements = [div(count_line(group, personal=True))]
-        for key, label in zip(BALLS, LABELS):
-            items = sorted((row for row in group if ball(row) == key),
-                           key=lambda row: row["最新收件时间"] or 0, reverse=True)
-            if items:
-                elements.extend([{"tag": "hr"}, div(f"**{label}（{len(items)}）**")])
-                elements.extend(div(entry(row, index, now)) for index, row in enumerate(items, 1))
-        color = COLORS[int.from_bytes(hashlib.sha256(handler.encode()).digest()[:2], "big") % len(COLORS)]
-        cards.append(card(f"{handler}｜{len(group)} 笔进度记录", color, elements))
+    cards.extend(handler_card(handler, group, now) for handler, group in handler_groups(active_rows))
     completed = completed_card(rows, now)
     if completed is not None:
         cards.append(completed)
     return cards
 
 
-def send_cards(env, recipients, cards):
+def build_deliveries(rows, now, table_url, config):
+    full_report = build_cards(rows, now, table_url)
+    deliveries = {email.strip().casefold(): full_report for email in config["recipients"]}
+    active_rows = active_progress(rows)
+    for email, handler in config.get("personal_recipients", {}).items():
+        handler_key = handler.strip().casefold()
+        group = [row for row in active_rows if row["经办人"].casefold() == handler_key]
+        deliveries[email.strip().casefold()] = [handler_card(handler, group, now)] if group else []
+    return deliveries
+
+
+def send_cards(env, deliveries):
     http = LarkHTTP(env)
     token = http.send("POST", http.domain + "/open-apis/auth/v3/tenant_access_token/internal",
                       payload={"app_id": env["LARK_APP_ID"], "app_secret": env["LARK_APP_SECRET"]})["tenant_access_token"]
-    for recipient in recipients:
+    for recipient, cards in deliveries.items():
         for item in cards:
             result = http.send("POST", http.domain + "/open-apis/im/v1/messages?receive_id_type=email",
                                payload={"receive_id": recipient, "msg_type": "interactive",
@@ -167,8 +185,8 @@ def main():
     env = read_env(args.env)
     config = json.loads(args.config.read_text(encoding="utf-8"))
     rows = read_progress(env)
-    cards = build_cards(rows, datetime.now(HK), progress_url(env))
-    send_cards(env, config["recipients"], cards)
+    deliveries = build_deliveries(rows, datetime.now(HK), progress_url(env), config)
+    send_cards(env, deliveries)
 
 
 if __name__ == "__main__":

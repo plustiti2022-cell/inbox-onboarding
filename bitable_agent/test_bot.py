@@ -15,7 +15,7 @@ from .update import ManualUpdater
 def answer(**changes):
     result = {"is_onboarding": True, "命中多笔交易记录": 0,
               "公司名称": "ABC公司", "客户名称": "陳先生", "邮件": "chan@example.com",
-              "球在谁方": None, "状态": None, "卡点": None, "简要描述": "等待合规审核"}
+              "球在谁方": "球在合规", "状态": "KYC 审核中", "简要描述": "等待合规审核"}
     result.update(changes)
     return result
 
@@ -38,18 +38,19 @@ class UpdateTests(unittest.TestCase):
         self.client.complete.return_value = {"content": json.dumps(answer())}
         self.updater = ManualUpdater(self.client, self.tools)
 
-    def test_confirmed_update_writes_and_reports_status_with_summary(self):
-        self.client.complete.return_value = {"content": json.dumps(answer(状态="KYC 审核中"))}
+    def test_confirmed_update_writes_and_reports_all_progress_fields(self):
         trace = Mock()
-        result = self.updater.run("ABC公司的材料已交給合規審核", on_event=trace)
+        result = self.updater.run("只把ABC公司的简要描述改為材料已交給合規審核", on_event=trace)
         self.assertTrue(result.startswith("已更新 ABC公司"))
         self.assertIn("简要描述 → 等待合规审核", result)
         self.assertIn("状态 → KYC 审核中", result)
+        self.assertIn("球在谁方 → 球在合规", result)
         self.assertIn("rec1", result)
         table, record_id, fields = self.tools.update_record.call_args.args
         self.assertEqual((table, record_id), ("开户进度表", "rec1"))
-        self.assertEqual(set(fields), {"状态", "简要描述", "最新收件时间", "internetMessageId"})
+        self.assertEqual(set(fields), {"状态", "简要描述", "球在谁方", "最新收件时间", "internetMessageId"})
         self.assertEqual(fields["状态"], "KYC 审核中")
+        self.assertEqual(fields["球在谁方"], "球在合规")
         self.assertEqual(fields["internetMessageId"], "人工修改")
         self.assertEqual(datetime.fromisoformat(fields["最新收件时间"]).utcoffset(), timedelta(hours=8))
         messages = self.client.complete.call_args.args[0]
@@ -61,20 +62,27 @@ class UpdateTests(unittest.TestCase):
             "ai_result", "record_matched", "update_prepared", "update_confirmed"])
         self.assertEqual(trace.call_args_list[2].kwargs["fields"], fields)
 
-    def test_status_only_update_keeps_other_business_fields(self):
-        self.client.complete.return_value = {"content": json.dumps(answer(状态="开户完成", 简要描述=None))}
-        result = self.updater.run("只把ABC公司的狀態改為开户完成")
-        self.assertIn("状态 → 开户完成", result)
-        fields = self.tools.update_record.call_args.args[2]
-        self.assertEqual(set(fields), {"状态", "最新收件时间", "internetMessageId"})
+    def test_missing_progress_field_does_not_write_partial_update(self):
+        for field, blank in (("状态", None), ("简要描述", "  "), ("球在谁方", None)):
+            with self.subTest(field=field):
+                self.client.complete.return_value = {"content": json.dumps(answer(**{field: blank}))}
+                result = self.updater.run("更新ABC公司的開戶進度")
+                self.assertIn(f"以確認{field}", result)
+                self.tools.update_record.assert_not_called()
 
-    def test_explicit_clear_keeps_unspecified_fields(self):
-        self.client.complete.return_value = {"content": json.dumps(answer(卡点="", 简要描述=None))}
-        self.assertIn("卡点 → 已清空", self.updater.run("清空卡点"))
+    def test_only_correcting_customer_identity_keeps_progress_fields(self):
+        self.client.complete.return_value = {"content": json.dumps(answer(
+            邮件="new@example.com", 状态=None, 简要描述=None, 球在谁方=None))}
+        result = self.updater.run("更正ABC公司的郵箱為 new@example.com")
+        self.assertIn("邮件 → new@example.com", result)
         fields = self.tools.update_record.call_args.args[2]
-        self.assertEqual(fields["卡点"], "")
-        self.assertNotIn("状态", fields)
-        self.assertNotIn("简要描述", fields)
+        self.assertEqual(set(fields), {"邮件", "最新收件时间", "internetMessageId"})
+
+    def test_clear_removed_field_does_not_write(self):
+        self.client.complete.return_value = {"content": json.dumps(answer(
+            状态=None, 简要描述=None, 球在谁方=None))}
+        self.assertIn("沒有新的修改內容", self.updater.run("清空ABC公司的卡点"))
+        self.tools.update_record.assert_not_called()
 
     def test_confirmed_update_records_the_sender_name(self):
         result = self.updater.run("修改ABC公司的摘要", editor_name="李小明")
@@ -87,7 +95,7 @@ class UpdateTests(unittest.TestCase):
             (answer(), self.records + [{"record_id": "rec2", "fields": {"公司名称": "ABC公司"}}]),
             (answer(公司名称="other", 客户名称=None, 邮件=None), self.records),
             (answer(is_onboarding=False), self.records),
-            (answer(简要描述=None), self.records),
+            (answer(状态=None, 简要描述=None, 球在谁方=None), self.records),
             (answer(公司名称=None, 客户名称=None, 邮件=None), self.records),
         ):
             with self.subTest(result=model_result):
@@ -100,6 +108,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_invalid_output_and_unconfirmed_write_never_claim_success(self):
         for output in ("not json", json.dumps({**answer(), "record_id": "rec1"}),
+                       json.dumps(answer(卡点="")),
                        json.dumps(answer(状态="等待合规审核")),
                        json.dumps(answer(命中多笔交易记录=True)), json.dumps(answer(命中多笔交易记录=2))):
             self.client.complete.return_value = {"content": output}
@@ -109,27 +118,33 @@ class UpdateTests(unittest.TestCase):
         self.tools.update_record.side_effect = RuntimeError("lost acknowledgement")
         self.assertTrue(self.updater.run("修改").startswith("更新未獲確認"))
 
-    def test_multiple_records_split_and_update_in_order_despite_unmatched_item(self):
+    def test_multiple_records_split_and_require_all_progress_fields_per_item(self):
         self.records.append({"record_id": "rec3", "fields": {"公司名称": "GHI公司"}})
-        instruction = "ABC在审核，DEF等银行下户，GHI待跟进，都只改摘要。"
-        items = ["ABC公司只改摘要为在审核", "DEF公司只改摘要为等银行下户", "GHI公司只改摘要为待跟进"]
+        self.records.append({"record_id": "rec4", "fields": {"公司名称": "JKL公司"}})
+        instruction = "ABC在合规审核，DEF等银行下户，GHI阶段不明，JKL等客户补材料。"
+        items = ["ABC公司在合规审核", "DEF公司等银行下户", "GHI公司阶段不明", "JKL公司等客户补材料"]
         self.client.complete.side_effect = [{"content": json.dumps(result)} for result in (
-            answer(命中多笔交易记录=1), {"修改指令列表": items}, answer(简要描述="在审核"),
+            answer(命中多笔交易记录=1), {"修改指令列表": items}, answer(简要描述="在合规审核"),
             answer(公司名称="DEF公司", 客户名称=None, 邮件=None),
-            answer(公司名称="GHI公司", 客户名称=None, 邮件=None, 简要描述="待跟进"),
+            answer(公司名称="GHI公司", 客户名称=None, 邮件=None, 状态=None, 简要描述="待跟进", 球在谁方="球在我方"),
+            answer(公司名称="JKL公司", 客户名称=None, 邮件=None, 状态="客户备料／补件／验证",
+                   简要描述="等客户补材料", 球在谁方="球在客户"),
         )]
         result = self.updater.run(instruction, editor_name="李小明")
         requests = [call.args[0][1]["content"] for call in self.client.complete.call_args_list]
         self.assertEqual(json.loads(requests[0])["修改指令"], instruction)
         self.assertEqual(requests[1], instruction)
         self.assertEqual([json.loads(request)["修改指令"] for request in requests[2:]], items)
-        updates = [(call.args[1], call.args[2]["简要描述"], call.args[2]["internetMessageId"])
+        updates = [(call.args[1], call.args[2]["状态"], call.args[2]["简要描述"], call.args[2]["球在谁方"],
+                    call.args[2]["internetMessageId"])
                    for call in self.tools.update_record.call_args_list]
         self.assertEqual(updates, [
-            ("rec1", "在审核", "人工修改（李小明）"), ("rec3", "待跟进", "人工修改（李小明）"),
+            ("rec1", "KYC 审核中", "在合规审核", "球在合规", "人工修改（李小明）"),
+            ("rec4", "客户备料／补件／验证", "等客户补材料", "球在客户", "人工修改（李小明）"),
         ])
         self.assertTrue(result.startswith("已更新 2 筆。命中多笔交易记录"))
         self.assertIn("2. 未更新：找不到對應", result)
+        self.assertIn("3. 未更新：請補充本次開戶進度，以確認状态", result)
 
     def test_invalid_split_and_multi_record_subinstructions_do_not_write(self):
         for items, followups in ((["a", " "], []), (["a", "b"], [answer(命中多笔交易记录=1)] * 2)):
