@@ -10,8 +10,7 @@ from .customer_progress import (
     ManualReviewRequired, find_customer, progress_patch, validate_result,
 )
 
-PROGRESS_FIELDS = ("状态", "简要描述", "球在谁方")
-UPDATE_FIELDS = (*IDENTITY_FIELDS, *PROGRESS_FIELDS)
+UPDATE_FIELDS = (*IDENTITY_FIELDS, "状态", "简要描述", "球在谁方")
 MULTI_RECORD_FLAG = "命中多笔交易记录"
 UNCONFIRMED_UPDATE = "更新未獲確認：請先核對表格結果，再決定是否重試。"
 SPLIT_PROMPT = """按原文顺序将开户进度更新拆分成独立指令，每项只涉及一笔记录。
@@ -72,9 +71,6 @@ class ManualUpdater:
         fields = progress_patch(result, target["fields"], fields=UPDATE_FIELDS)
         if not fields:
             return "未更新：沒有新的修改內容，原資料已保留。"
-        missing_progress = [field for field in PROGRESS_FIELDS if field not in fields]
-        if 0 < len(missing_progress) < len(PROGRESS_FIELDS):
-            return f"未更新：請補充本次開戶進度，以確認{'、'.join(missing_progress)}。"
         updates = dict(fields)
         fields[LATEST_RECEIVED_TIME] = datetime.now(SHANGHAI).isoformat(timespec="seconds")
         fields["internetMessageId"] = f"人工修改（{editor_name}）" if editor_name else "人工修改"

@@ -223,7 +223,7 @@ class ChatHandler:
         emit("processing_started", message_id=message_id)
         try:
             try:
-                self.bot.add_reaction(message_id, "THUMBSUP")
+                self.bot.add_reaction(message_id, "Get")
             except LarkError as error:
                 emit("reaction_failed", message_id=message_id, lark_code=error.code)
             try:

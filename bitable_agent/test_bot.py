@@ -62,13 +62,14 @@ class UpdateTests(unittest.TestCase):
             "ai_result", "record_matched", "update_prepared", "update_confirmed"])
         self.assertEqual(trace.call_args_list[2].kwargs["fields"], fields)
 
-    def test_missing_progress_field_does_not_write_partial_update(self):
+    def test_missing_progress_field_allows_partial_update(self):
         for field, blank in (("状态", None), ("简要描述", "  "), ("球在谁方", None)):
             with self.subTest(field=field):
                 self.client.complete.return_value = {"content": json.dumps(answer(**{field: blank}))}
                 result = self.updater.run("更新ABC公司的開戶進度")
-                self.assertIn(f"以確認{field}", result)
-                self.tools.update_record.assert_not_called()
+                self.assertTrue(result.startswith("已更新"))
+                fields = self.tools.update_record.call_args.args[2]
+                self.assertEqual(set(fields), {"状态", "简要描述", "球在谁方", "最新收件时间", "internetMessageId"} - {field})
 
     def test_only_correcting_customer_identity_keeps_progress_fields(self):
         self.client.complete.return_value = {"content": json.dumps(answer(
@@ -118,7 +119,7 @@ class UpdateTests(unittest.TestCase):
         self.tools.update_record.side_effect = RuntimeError("lost acknowledgement")
         self.assertTrue(self.updater.run("修改").startswith("更新未獲確認"))
 
-    def test_multiple_records_split_and_require_all_progress_fields_per_item(self):
+    def test_multiple_records_split_and_update_confirmed_progress_fields_per_item(self):
         self.records.append({"record_id": "rec3", "fields": {"公司名称": "GHI公司"}})
         self.records.append({"record_id": "rec4", "fields": {"公司名称": "JKL公司"}})
         instruction = "ABC在合规审核，DEF等银行下户，GHI阶段不明，JKL等客户补材料。"
@@ -135,16 +136,16 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(json.loads(requests[0])["修改指令"], instruction)
         self.assertEqual(requests[1], instruction)
         self.assertEqual([json.loads(request)["修改指令"] for request in requests[2:]], items)
-        updates = [(call.args[1], call.args[2]["状态"], call.args[2]["简要描述"], call.args[2]["球在谁方"],
+        updates = [(call.args[1], call.args[2].get("状态"), call.args[2]["简要描述"], call.args[2]["球在谁方"],
                     call.args[2]["internetMessageId"])
                    for call in self.tools.update_record.call_args_list]
         self.assertEqual(updates, [
             ("rec1", "KYC 审核中", "在合规审核", "球在合规", "人工修改（李小明）"),
+            ("rec3", None, "待跟进", "球在我方", "人工修改（李小明）"),
             ("rec4", "客户备料／补件／验证", "等客户补材料", "球在客户", "人工修改（李小明）"),
         ])
-        self.assertTrue(result.startswith("已更新 2 筆。命中多笔交易记录"))
+        self.assertTrue(result.startswith("已更新 3 筆。命中多笔交易记录"))
         self.assertIn("2. 未更新：找不到對應", result)
-        self.assertIn("3. 未更新：請補充本次開戶進度，以確認状态", result)
 
     def test_invalid_split_and_multi_record_subinstructions_do_not_write(self):
         for items, followups in ((["a", " "], []), (["a", "b"], [answer(命中多笔交易记录=1)] * 2)):
