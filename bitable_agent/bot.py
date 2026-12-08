@@ -69,6 +69,10 @@ def _plain_text(node):
             rendered = "".join(_plain_text(part) for part in item) if isinstance(item, list) else _plain_text(item)
             if rendered.strip():
                 lines.append(rendered.strip())
+            elif isinstance(item, list) and all(
+                isinstance(part, dict) and part.get("tag") == "text" for part in item
+            ):
+                lines.append("")
         return "\n".join(lines)
     if not isinstance(node, dict):
         return ""
@@ -94,13 +98,12 @@ def _plain_text(node):
             continue
         consumed.add(key)
         value = node[key]
-        if isinstance(value, str):
-            if value.strip():
-                pieces.append(value if key == "text" else value.strip())
-        elif isinstance(value, (dict, list)):
-            rendered = _plain_text(value).strip()
-            if rendered:
-                pieces.append(rendered)
+        rendered = _plain_text(value)
+        if not rendered.strip():
+            continue
+        pieces.append(rendered if key == "text" and isinstance(value, str) else rendered.strip())
+        if key == "content":
+            consumed.add("content_v2")
     for key, value in node.items():
         if key in consumed or key in _SKIP_KEYS or not isinstance(value, (dict, list)):
             continue

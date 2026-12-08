@@ -119,13 +119,13 @@ class UpdateTests(unittest.TestCase):
         self.tools.update_record.side_effect = RuntimeError("lost acknowledgement")
         self.assertTrue(self.updater.run("修改").startswith("更新未獲確認"))
 
-    def test_multiple_records_split_and_update_confirmed_progress_fields_per_item(self):
+    def test_blank_lines_split_records_and_update_confirmed_progress_fields_per_item(self):
         self.records.append({"record_id": "rec3", "fields": {"公司名称": "GHI公司"}})
         self.records.append({"record_id": "rec4", "fields": {"公司名称": "JKL公司"}})
-        instruction = "ABC在合规审核，DEF等银行下户，GHI阶段不明，JKL等客户补材料。"
-        items = ["ABC公司在合规审核", "DEF公司等银行下户", "GHI公司阶段不明", "JKL公司等客户补材料"]
+        items = ["ABC公司\n\n在合规审核", "DEF公司等银行下户", "GHI公司阶段不明", "JKL公司等客户补材料"]
+        instruction = "\r\n \t\r\n\r\n".join(items)
         self.client.complete.side_effect = [{"content": json.dumps(result)} for result in (
-            answer(命中多笔交易记录=1), {"修改指令列表": items}, answer(简要描述="在合规审核"),
+            answer(简要描述="在合规审核"),
             answer(公司名称="DEF公司", 客户名称=None, 邮件=None),
             answer(公司名称="GHI公司", 客户名称=None, 邮件=None, 状态=None, 简要描述="待跟进", 球在谁方="球在我方"),
             answer(公司名称="JKL公司", 客户名称=None, 邮件=None, 状态="客户备料／补件／验证",
@@ -133,9 +133,7 @@ class UpdateTests(unittest.TestCase):
         )]
         result = self.updater.run(instruction, editor_name="李小明")
         requests = [call.args[0][1]["content"] for call in self.client.complete.call_args_list]
-        self.assertEqual(json.loads(requests[0])["修改指令"], instruction)
-        self.assertEqual(requests[1], instruction)
-        self.assertEqual([json.loads(request)["修改指令"] for request in requests[2:]], items)
+        self.assertEqual([json.loads(request)["修改指令"] for request in requests], items)
         updates = [(call.args[1], call.args[2].get("状态"), call.args[2]["简要描述"], call.args[2]["球在谁方"],
                     call.args[2]["internetMessageId"])
                    for call in self.tools.update_record.call_args_list]
@@ -144,30 +142,26 @@ class UpdateTests(unittest.TestCase):
             ("rec3", None, "待跟进", "球在我方", "人工修改（李小明）"),
             ("rec4", "客户备料／补件／验证", "等客户补材料", "球在客户", "人工修改（李小明）"),
         ])
-        self.assertTrue(result.startswith("已更新 3 筆。命中多笔交易记录"))
+        self.assertTrue(result.startswith("已更新 3 筆。共拆分 4 段。"))
         self.assertIn("2. 未更新：找不到對應", result)
 
-    def test_invalid_split_and_multi_record_subinstructions_do_not_write(self):
-        for items, followups in ((["a", " "], []), (["a", "b"], [answer(命中多笔交易记录=1)] * 2)):
-            with self.subTest(items=items):
-                self.client.complete.reset_mock()
-                self.client.complete.side_effect = [{"content": json.dumps(result)} for result in (
-                    answer(命中多笔交易记录=1), {"修改指令列表": items}, *followups,
-                )]
-                self.assertIn("命中多笔交易记录", self.updater.run("批次更新"))
-                self.assertEqual(self.client.complete.call_count, 2 + len(followups))
-                self.tools.update_record.assert_not_called()
+    def test_single_blank_line_does_not_split_records(self):
+        self.client.complete.return_value = {"content": json.dumps(answer(命中多笔交易记录=1))}
+        result = self.updater.run("ABC公司材料已交合规\n\nDEF公司等待客户补材料")
+        self.assertIn("中間空兩行", result)
+        self.client.complete.assert_called_once()
+        self.tools.update_record.assert_not_called()
 
     def test_batch_keeps_confirmed_result_and_stops_after_unconfirmed_write(self):
         self.client.complete.side_effect = [{"content": json.dumps(result)} for result in (
-            answer(命中多笔交易记录=1), {"修改指令列表": ["a", "b", "c"]}, answer(), answer(),
+            answer(), answer(),
         )]
         self.tools.update_record.side_effect = [None, RuntimeError("lost acknowledgement")]
-        result = self.updater.run("批次更新")
+        result = self.updater.run("a\n\n\nb\n\n\nc")
         self.assertTrue(result.startswith("已更新 1 筆。"))
         self.assertIn("2. 更新未獲確認", result)
         self.assertIn("後續 1 項尚未處理", result)
-        self.assertEqual(self.client.complete.call_count, 4)
+        self.assertEqual(self.client.complete.call_count, 2)
         self.assertEqual(self.tools.update_record.call_count, 2)
 
 
@@ -206,14 +200,18 @@ class ChatTests(unittest.TestCase):
              {"tag": "at", "user_id": "ou_1", "user_name": "tom"}],
             [{"tag": "img", "image_key": "img_xxx"}],
             [{"tag": "text", "text": "第二行"}, {"tag": "text", "text": "文本"}],
+            [{"tag": "text", "text": " "}],
+            [],
+            [{"tag": "text", "text": "另一段"}],
         ]}}
+        post["zh_cn"]["content_v2"] = copy.deepcopy(post["zh_cn"]["content"])
         payload = event()
         payload["event"]["message"].update(message_type="post", message_id="om-post",
                                             content=json.dumps(post, ensure_ascii=False))
         self.handler.receive(payload)
         self.flush()
         self.assertEqual(self.updater.run.call_args.args[0],
-                         "标题\n第一行 :超链接 (http://www.feishu.cn)@tom\n第二行文本")
+                         "标题\n第一行 :超链接 (http://www.feishu.cn)@tom\n第二行文本\n\n\n另一段")
 
         card = {"header": {"title": {"tag": "plain_text", "content": "卡片"}},
                 "elements": [{"tag": "markdown", "content": "把状态改成开户完成"}]}
